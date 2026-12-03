@@ -1,3 +1,4 @@
+
 const express = require('express'), multer = require('multer'), cors = require('cors');
 const { spawn } = require('child_process'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 
@@ -28,7 +29,9 @@ async function processJob(job, file, opt) {
     for (let s = 0; s + 5 <= dur && starts.length < 3; s += opt.len) starts.push(s);
     if (!starts.length) starts.push(0);
     const Ht = Math.round(1280 * (100 - opt.bgPct) / 100 / 2) * 2, Hb = 1280 - Ht;
-    const bgFile = fs.existsSync(BGDIR) && fs.readdirSync(BGDIR).find(f => f === opt.bg + '.mp4');
+    const bgList = fs.existsSync(BGDIR) ? fs.readdirSync(BGDIR).filter(f => f.endsWith('.mp4')) : [];
+    // нужный фон по имени, а если такого файла нет — любой из имеющихся
+    const bgFile = bgList.find(f => f === opt.bg + '.mp4') || bgList[Math.floor(Math.random() * bgList.length)];
     for (let i = 0; i < starts.length; i++) {
       const name = `${job.id}_${i + 1}.mp4`;
       const bgIn = bgFile
@@ -71,4 +74,3 @@ setInterval(() => { // чистим файлы и задачи старше ча
 }, 600e3);
 
 app.listen(process.env.PORT || 3000, () => console.log('listening'));
-
