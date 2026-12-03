@@ -26,17 +26,35 @@ const run = (cmd, args) => new Promise((res, rej) => {
 async function transcribe(audio) {
   const fd = new FormData();
   fd.append('file', new Blob([fs.readFileSync(audio)], { type: 'audio/mpeg' }), 'audio.mp3');
-  fd.append('model', 'whisper-1');
+  const G = process.env.GROQ_API_KEY; // Groq бесплатный, OpenAI платный
+  fd.append('model', G ? 'whisper-large-v3-turbo' : 'whisper-1');
   fd.append('response_format', 'verbose_json');
   fd.append('timestamp_granularities[]', 'word');
   fd.append('timestamp_granularities[]', 'segment');
-  const r = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY }, body: fd });
+  const r = await fetch(G ? 'https://api.groq.com/openai/v1/audio/transcriptions' : 'https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + (G || process.env.OPENAI_API_KEY) }, body: fd });
   if (!r.ok) throw new Error('Whisper ' + r.status + ': ' + (await r.text()).slice(0, 150));
   return r.json();
 }
 
-/* ---------- ИИ: поиск моментов (Claude) ---------- */
+/* ---------- Текстовая модель: Claude (платно) или Groq/Llama (бесплатно) ---------- */
+async function llm(prompt) {
+  if (process.env.ANTHROPIC_API_KEY) {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }) });
+    if (!r.ok) throw new Error('Claude ' + r.status + ': ' + (await r.text()).slice(0, 150));
+    return (await r.json()).content.map(b => b.text || '').join('');
+  }
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + process.env.GROQ_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.3, messages: [{ role: 'user', content: prompt }] }) });
+  if (!r.ok) throw new Error('Groq ' + r.status + ': ' + (await r.text()).slice(0, 150));
+  return (await r.json()).choices[0].message.content;
+}
+
+/* ---------- ИИ: поиск моментов ---------- */
 async function pickMoments(segments, dur, len) {
   const transcript = segments.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text.trim()}`).join('\n').slice(0, 60000);
   const prompt = `Ты монтажёр коротких вертикальных роликов. Ниже расшифровка видео длиной ${Math.round(dur)} сек. ` +
@@ -46,12 +64,7 @@ async function pickMoments(segments, dur, len) {
     `начало и конец совпадают с границами реплик. Для каждого придумай короткий заголовок до 6 слов на языке видео. ` +
     `Если есть удачные места для звукового эффекта, добавь sfx: t (секунды от начала ролика), type ("hit" для удара на шутке, "whoosh" для смены темы), не больше 3 на ролик.\n` +
     `Ответь только JSON без пояснений: {"clips":[{"start":0,"end":0,"title":"","sfx":[{"t":0,"type":"hit"}]}]}\n\n<расшифровка>\n${transcript}\n</расшифровка>`;
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: process.env.CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }) });
-  if (!r.ok) throw new Error('Claude ' + r.status + ': ' + (await r.text()).slice(0, 150));
-  const t = (await r.json()).content.map(b => b.text || '').join('');
+  const t = await llm(prompt);
   const j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
   const out = []; let last = 0;
   for (const c of (j.clips || []).sort((a, b) => a.start - b.start)) {
@@ -96,19 +109,19 @@ async function processJob(job, file, opt) {
     const hasAudio = !!(await run('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', file])).trim();
 
     let words = [], plan = [];
-    if (process.env.OPENAI_API_KEY && hasAudio && dur <= MAX_AI_MIN * 60) {
+    if ((process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY) && hasAudio && dur <= MAX_AI_MIN * 60) {
       try {
         const audio = path.join(WORK, job.id + '.mp3');
         await run('ffmpeg', ['-y', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', audio]);
         job.pct = 20;
         const tr = await transcribe(audio); fs.unlink(audio, () => {});
         words = tr.words || []; job.pct = 40;
-        if (process.env.ANTHROPIC_API_KEY && tr.segments?.length) {
+        if ((process.env.ANTHROPIC_API_KEY || process.env.GROQ_API_KEY) && tr.segments?.length) {
           try { plan = await pickMoments(tr.segments, dur, opt.len); }
           catch (e) { warn('Поиск моментов не сработал, режу подряд. ' + e.message.slice(0, 120)); }
         }
       } catch (e) { warn('Расшифровка не сработала, субтитров нет. ' + e.message.slice(0, 120)); }
-    } else if (!process.env.OPENAI_API_KEY) warn('Ключ OpenAI не задан: ролики без субтитров.');
+    } else if (!process.env.GROQ_API_KEY && !process.env.OPENAI_API_KEY) warn('Ключ ИИ не задан: ролики без субтитров.');
     job.pct = 55;
 
     if (!plan.length) { // запасной вариант: режем подряд
