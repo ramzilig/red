@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -165,9 +166,9 @@ $('#go').onclick=async()=>{
    if(j.status=='done'){
     paint(100);[...ul.children].forEach(li=>li.className='done');
     const l=$('#list');if(l.querySelector('.card:not(.item)'))l.innerHTML='';
-    j.clips.forEach((u,i)=>{const c=document.createElement('div');c.className='card';c.innerHTML='<b>Ролик '+(i+1)+'</b><video controls playsinline src="'+API+u+'" style="width:100%;max-height:70vh;border-radius:14px;margin-top:10px;background:#000"></video><a href="'+API+u+'" download style="color:var(--ac);display:inline-block;margin-top:8px">Скачать</a>';l.prepend(c)});
+    j.clips.forEach((u,i)=>{const c=document.createElement('div');c.className='card';c.innerHTML='<b>'+((j.titles&&j.titles[i])||('Ролик '+(i+1)))+'</b><video controls playsinline src="'+API+u+'" style="width:100%;max-height:70vh;border-radius:14px;margin-top:10px;background:#000"></video><a href="'+API+u+'" download style="color:var(--ac);display:inline-block;margin-top:8px">Скачать</a>';l.prepend(c)});
     done+=j.clips.length;$('#ad').textContent=done;$('#aq').textContent=0;
-    return endCard('<b>Готово: '+j.clips.length+' ролика</b><p>Они на вкладке «Готовые».</p>');
+    return endCard('<b>Готово: '+j.clips.length+' ролика</b><p>Они на вкладке «Готовые».</p>'+(j.warn?'<p>'+j.warn+'</p>':''));
    }
   }
  }catch(e){$('#aq').textContent=0;endCard('<b>Не получилось</b><p>'+e.message+'</p>')}
