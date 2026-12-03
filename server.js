@@ -7,6 +7,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const app = express();
 app.use(cors()); // после запуска замени на cors({ origin: 'https://твой-сайт' })
 app.use('/out', express.static(OUT));
+app.use(express.static(path.join(__dirname, 'public'))); // сайт отдаётся с этого же сервера
 const upload = multer({ dest: path.join(TMP, 'in'), limits: { fileSize: 300 * 1024 * 1024 } });
 
 const jobs = {};
@@ -62,7 +63,6 @@ app.get('/api/jobs/:id', (req, res) => {
   j ? res.json(j) : res.status(404).json({ error: 'Задача не найдена' });
 });
 
-app.get('/', (_, res) => res.send('zalet-server ok'));
 
 setInterval(() => { // чистим файлы и задачи старше часа
   const old = Date.now() - 3600e3;
@@ -71,3 +71,4 @@ setInterval(() => { // чистим файлы и задачи старше ча
 }, 600e3);
 
 app.listen(process.env.PORT || 3000, () => console.log('listening'));
+
